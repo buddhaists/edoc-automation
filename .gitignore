@@ -1,0 +1,22 @@
+# 機敏設定檔與認證資料保護 (絕對禁止上傳 GitHub)
+config.json
+.chrome_session/
+
+# 個人公文本文、附件與清單報表 (個資與機密公文防護)
+*.pdf
+*.zip
+*.xlsx
+*.csv
+1012.pdf
+
+# Python 快取與編譯檔
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 系統日誌與暫存檔
+*.log
+scratch/
+.system_generated/
+.vscode/
+.idea/

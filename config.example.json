@@ -1,0 +1,27 @@
+{
+  "system_url": "https://ode2022.pthg.gov.tw/ms/SSO.html",
+  "username": "",
+  "password": "",
+  "cert_pin": "",
+  "department": "general_it",
+  "default_cls": "",
+  "default_action": "送請簽核",
+  "approver_name": "",
+  "chrome_path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "target_folder": "D:\\公文自動備份",
+  "folder_structure": "flat",
+  "search_keyword": "",
+  "default_opinion": "存查",
+  "opinion_shortcuts": {
+    "1": "存查",
+    "2": "擬轉知所屬同仁知悉，文存查",
+    "3": "擬請相關人員踴躍報名參加，文存查",
+    "4": "依規定辦理",
+    "5": "擬依限填報後文存查",
+    "6": "擬公告周知並轉知所屬，文存查",
+    "7": "擬請鈞長核示"
+  },
+  "use_cdp_reuse": true,
+  "cdp_port": 9222,
+  "archive_mode": "2"
+}
