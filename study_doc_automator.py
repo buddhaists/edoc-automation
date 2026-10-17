@@ -339,7 +339,7 @@ def parse_single_item(token: str, default_opinion: str = "存查", shortcuts: di
     5. 僅序號：如 '1' 或 'all'
     """
     token = token.strip()
-    parts = [p.strip() for p in re.split(r'[,，:：;；\-_/、\s.]+', token) if p.strip()]
+    parts = [p.strip().rstrip('。.,') for p in re.split(r'[,，:：;；\-_/、\s.。]+', token) if p.strip().rstrip('。.,')]
     if not parts:
         return None, default_opinion, None, None
 
