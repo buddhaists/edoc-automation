@@ -380,7 +380,7 @@ def parse_single_item(token: str, default_opinion: str = "存查", shortcuts: di
 def split_choice_tokens(choice_str: str) -> list:
     """精確切分多筆公文簽辦指令"""
     choice_str = choice_str.strip()
-    chunks = [c.strip() for c in re.split(r'[;；\n]+', choice_str) if c.strip()]
+    chunks = [c.strip() for c in re.split(r'[;；\n。]+', choice_str) if c.strip()]
     tokens = []
 
     for chunk in chunks:
@@ -658,7 +658,7 @@ class StudyDocAutomator:
             return False
 
     def open_document_box(self):
-        """切換至公文夾 (若已在公文夾且清單已載入則快速刷新)"""
+        """切換至公文夾 (若已在公文夾且清單已載入則強制刷新同步伺服器最新公文)"""
         print("\n📂 [3/5] 切換至公文夾 (待辦公文)...")
         # 若當前有開啟中的公文檢視分頁，先安全關閉回到清單
         try:
@@ -674,10 +674,33 @@ class StudyDocAutomator:
         if not already_in_box:
             self.page.wait_for_selector("#btn_mp", timeout=20000)
             self.page.click("#btn_mp")
+        else:
+            # 若已在公文夾中（例如常駐 CDP 保持開啟），主動觸發「重取」同步伺服器最新進件
+            try:
+                print("🔄 執行待辦公文即時重取 (強制同步伺服器最新進件)...")
+                reloaded = self.page.evaluate("""() => {
+                    try {
+                        if (typeof theSSO !== 'undefined' && theSSO.MP && theSSO.MP.todolist && typeof theSSO.MP.todolist.load === 'function') {
+                            theSSO.MP.todolist.load();
+                            return true;
+                        }
+                    } catch(e) {}
+                    return false;
+                }""")
+                if not reloaded and self.page.is_visible("#btn_reload"):
+                    self.page.click("#btn_reload")
+            except Exception as e:
+                print(f"⚠️ 刷新待辦公文提示: {e}")
 
+        # 核心防呆：等待 DOM 表格就緒、AJAX 背景請求完畢 ($.active === 0)，並確保 builder 資料模型載入
         self.page.wait_for_selector("#todolist_tb", timeout=20000)
-        self._wait_js("typeof theSSO !== 'undefined' && theSSO.MP && theSSO.MP.todolist && theSSO.MP.todolist.builder", timeout_ms=6000)
-        time.sleep(0.8)
+        self._wait_js(
+            "typeof theSSO !== 'undefined' && theSSO.MP && theSSO.MP.todolist && theSSO.MP.todolist.builder && "
+            "typeof theSSO.MP.todolist.builder.getFolderItemCount === 'function' && "
+            "(typeof $ === 'undefined' || $.active === 0)",
+            timeout_ms=10000
+        )
+        time.sleep(0.5)
         print("✅ 公文匣清單載入完成。")
 
     def get_pending_docs(self, kw: str = None) -> list:
@@ -687,6 +710,7 @@ class StudyDocAutomator:
 
         js_scan = """(kw) => {
             let b = (typeof theSSO !== 'undefined' && theSSO.MP && theSSO.MP.todolist) ? theSSO.MP.todolist.builder : null;
+            let pendingCount = (b && typeof b.getFolderItemCount === 'function') ? b.getFolderItemCount('待處理') : null;
             let rows = $('.sData #todolist_tb tbody tr, #todolist_tb tbody tr');
             let results = [];
             let seen = new Set();
@@ -723,9 +747,26 @@ class StudyDocAutomator:
                     });
                 }
             });
-            return results;
+            return {
+                pendingCount: pendingCount,
+                results: results,
+                rowCount: rows.length
+            };
         }"""
-        pending_list = self.page.evaluate(js_scan, kw)
+
+        pending_list = []
+        # 雙重防護輪詢：若無關鍵字過濾且 builder 待處理件數大於目前 DOM 找到之件數，等待 DOM 渲染完成
+        for retry in range(10):
+            scan_data = self.page.evaluate(js_scan, kw)
+            pending_count = scan_data.get("pendingCount")
+            results = scan_data.get("results", [])
+
+            if kw is None and pending_count is not None and pending_count > len(results) and retry < 9:
+                time.sleep(0.5)
+                continue
+
+            pending_list = results
+            break
 
         # 為每筆待處理公文預先計算「預判分類號/年限」與「智慧建議擬辦」
         for d in pending_list:
@@ -902,11 +943,25 @@ class StudyDocAutomator:
                     let dm = folio ? folio.getCurrDraftModel() : null;
                     if (dm && dm.text) {
                         try {
-                            dm.text('/空白公文/段落[2]/文字', opt.para);
-                            log.push('dm.text OK');
+                            // 段落[1] 為簡易簽辦公文主旨 (防止新建空白公文出現 #主旨不可為空白)
+                            dm.text('/空白公文/段落[1]/文字', opt.subject);
+                            log.push('dm.text subj OK');
                         } catch(e) {
-                            log.push('dm.text err: ' + e);
+                            log.push('dm.text subj err: ' + e);
                         }
+                        try {
+                            // 段落[2] 為簡易簽辦之擬辦內文
+                            dm.text('/空白公文/段落[2]/文字', opt.para);
+                            log.push('dm.text para OK');
+                        } catch(e) {
+                            log.push('dm.text para err: ' + e);
+                        }
+                    }
+
+                    let spanSubj = $('span[sync-path="/空白公文/段落[1]/文字"]');
+                    if (spanSubj.length > 0) {
+                        spanSubj.text(opt.subject).trigger('input').trigger('change');
+                        log.push('spanSubj OK');
                     }
 
                     let span = $('span[sync-path="/空白公文/段落[2]/文字"]');
@@ -923,19 +978,25 @@ class StudyDocAutomator:
                     $('.comment_text.editable').text(opt.comment);
 
                     return log;
-                }""", {"para": opinion_para, "comment": opinion_comment})
+                }""", {"para": opinion_para, "comment": opinion_comment, "subject": subject})
                 print(f"      填寫結果: {set_res}")
                 time.sleep(0.3)
 
                 # 4. 下載完整 ZIP 封包並解壓縮至備份資料夾
                 print("   📥 [步驟 4/6] 下載公文稿件 PDF 及附件檔案...")
                 try:
-                    self.page.wait_for_selector("#btnFolioCmds", timeout=8000)
-                    self.page.click("#btnFolioCmds")
+                    self.page.wait_for_selector("#btnFolioCmds", timeout=6000)
+                    try:
+                        self.page.click("#btnFolioCmds", timeout=3000)
+                    except Exception:
+                        self.page.evaluate("$('#btnFolioCmds').trigger('click')")
                     self._wait_js("$('#menuFolio a:visible').length > 0", timeout_ms=2500)
 
-                    with self.page.expect_download(timeout=15000) as download_info:
-                        self.page.click("#menuFolio a:has-text('另存稿件PDF檔及附件')")
+                    with self.page.expect_download(timeout=12000) as download_info:
+                        try:
+                            self.page.click("#menuFolio a:has-text('另存稿件PDF檔及附件')", timeout=3000)
+                        except Exception:
+                            self.page.evaluate("$('#menuFolio a:contains(\"另存稿件PDF檔及附件\")').trigger('click')")
 
                     download = download_info.value
                     zip_path = os.path.join(save_dir, f"{doc_no}.zip")
@@ -961,6 +1022,22 @@ class StudyDocAutomator:
                     if (dm && dm.text) {
                         try { dm.text('/空白公文/分類號', data.cls); } catch(e){}
                         try { dm.text('/空白公文/保存年限', data.keep); } catch(e){}
+                        try { dm.text('//分類號', data.cls); } catch(e){}
+                        try { dm.text('//保存年限', data.keep); } catch(e){}
+                    }
+                    // 透過系統專用 theCustom.setValue 確保簡易簽辦文稿與內部模型同步寫入
+                    if (typeof theCustom !== 'undefined' && theCustom.setValue) {
+                        try { theCustom.setValue("分類號", data.cls, true); } catch(e){}
+                        try { theCustom.setValue("保存年限", data.keep, true); } catch(e){}
+                    }
+                    // 同步直接更新畫面上 span 元素內容
+                    let spanCls = $('span[sync-path="/空白公文/分類號"], span[aid="分類號"]');
+                    if (spanCls.length > 0) {
+                        spanCls.text(data.cls).trigger('input').trigger('change').trigger('apply');
+                    }
+                    let spanKeep = $('span[sync-path="/空白公文/保存年限"], span[aid="保存年限"]');
+                    if (spanKeep.length > 0) {
+                        spanKeep.text(data.keep).trigger('input').trigger('change').trigger('apply');
                     }
                     if ($('#txClsNo').length > 0) $('#txClsNo').val(data.cls).trigger('input').trigger('change');
                     if ($('#txKeepYear').length > 0) $('#txKeepYear').val(data.keep).trigger('input').trigger('change');
@@ -1010,6 +1087,7 @@ class StudyDocAutomator:
 
                 # 點擊「傳送」
                 print("   📤 點擊「傳送」送出系統簽核...")
+                self.dialog_errors = []
                 try:
                     self.page.click("#btnSubmit", timeout=5000)
                 except Exception:
@@ -1040,15 +1118,18 @@ class StudyDocAutomator:
                                 }
                             }""", self.cert_pin)
 
-                            print("      ⏳ 等待電子簽章加簽完成...")
-                            for _ in range(60):
-                                time.sleep(0.4)
+                            print("      ⏳ 等待電子簽章加簽完成與系統傳送...")
+                            for wait_cnt in range(60):
+                                time.sleep(0.5)
                                 if self.dialog_errors:
                                     break
                                 is_submitted = self.page.evaluate("""() => {
+                                    let aolVisible = $('#aol:visible').length > 0;
+                                    let folio = (typeof theAOL !== 'undefined' && theAOL.getCurrFolio) ? theAOL.getCurrFolio() : null;
                                     let pinStillOpen = $('#pincodeText:visible, #dlgPincode:visible').length > 0;
                                     let loading = $('#loading:visible, .loading:visible, .ui-loading:visible').length > 0;
-                                    return !pinStillOpen && !loading;
+                                    if (!aolVisible && !folio && !loading && !pinStillOpen) return true;
+                                    return false;
                                 }""")
                                 if is_submitted:
                                     print("      ✅ 自然人憑證簽章與公文傳送作業順利完成！")
@@ -1063,17 +1144,21 @@ class StudyDocAutomator:
                                     break
                             break
 
-                time.sleep(0.8)
+                time.sleep(1.0)
 
-                # 關閉公文返回匣位
+                # 若尚未自動返回公文匣，才執行安全關閉
                 self.page.evaluate("""() => {
-                    if (typeof theAOL !== 'undefined' && theAOL.closeCurrFolio) {
-                        theAOL.closeCurrFolio();
-                    } else {
-                        $('#btnClose').trigger('click');
+                    let folio = (typeof theAOL !== 'undefined' && theAOL.getCurrFolio) ? theAOL.getCurrFolio() : null;
+                    if (folio) {
+                        if (typeof theAOL.closeCurrFolio === 'function') {
+                            theAOL.closeCurrFolio();
+                        } else {
+                            $('#btnClose').trigger('click');
+                        }
                     }
                 }""")
-                self._wait_js("$('#todolist_tb:visible').length > 0", timeout_ms=4000)
+                self._wait_js("$('#todolist_tb:visible').length > 0", timeout_ms=6000)
+                time.sleep(1.0)
 
                 # 檢查傳送過程是否有錯誤提示
                 if any("未插入IC卡" in err for err in self.dialog_errors):
