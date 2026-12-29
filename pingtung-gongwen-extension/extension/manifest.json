@@ -1,0 +1,126 @@
+{
+  "manifest_version": 3,
+  "name": "公文自動填入小幫手（屏東縣公文系統）",
+  "short_name": "屏東公文小幫手",
+  "version": "1.0.0",
+  "description": "協助屏東縣學校行政人員簡化公文簡易簽辦、分類號帶入、批次歸檔核對、WCAG 2.2 無障礙 NSS 校網公告與本機轉寄，100% 本機運行、零外部 AI、絕不讀取自然人憑證 PIN 碼。",
+  "permissions": [
+    "storage",
+    "downloads",
+    "debugger",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://*.ptc.edu.tw/*",
+    "https://ode2022.pthg.gov.tw/*",
+    "https://*.pthg.gov.tw/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "屏東公文自動填入：我的設定",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.ptc.edu.tw/*modules/school/*"
+      ],
+      "include_globs": [
+        "*op=school_content_create*"
+      ],
+      "js": [
+        "vendor/pdf.min.js",
+        "vendor/pdf.worker.min.js",
+        "parser.js",
+        "edition.js",
+        "diag.js",
+        "panel.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ptc.edu.tw/*modules/school/*"
+      ],
+      "include_globs": [
+        "*op=school_content_create*"
+      ],
+      "js": [
+        "bridge-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ptc.edu.tw/nss/*"
+      ],
+      "js": [
+        "vendor/pdf.min.js",
+        "vendor/pdf.worker.min.js",
+        "parser.js",
+        "edition.js",
+        "diag.js",
+        "nss.js",
+        "panel.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ptc.edu.tw/nss/*"
+      ],
+      "js": [
+        "nss.js",
+        "bridge-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ptc.edu.tw/*modules/school/*"
+      ],
+      "js": [
+        "school-news-fab.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://ode2022.pthg.gov.tw/ms/eDocM.html*"
+      ],
+      "js": [
+        "edition.js",
+        "diag.js",
+        "sign-templates.js",
+        "pt-edoc.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://ode2022.pthg.gov.tw/ms/eDocM.html*"
+      ],
+      "js": [
+        "pt-edoc-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ]
+}
