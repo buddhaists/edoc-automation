@@ -655,19 +655,40 @@
     return st;
   }
 
-  // 9. 重整待辦清單並驗證該公文是否已真正離匣／變更為已辦畢歸檔
+  // 9. 重整待辦清單並驗證該公文是否已真正變更為已辦畢歸檔（讀不到清單或查無明確狀態一律列「待確認」）
   async function cmdVerifyDocArchived(payload) {
     const docNo = String((payload && payload.docNo) || '').trim();
     if (!docNo) return { confirmed: false, reason: '缺少文號' };
     try {
-      if (window.theSSO && window.theSSO.MP && window.theSSO.MP.todolist && typeof window.theSSO.MP.todolist.load === 'function') {
-        window.theSSO.MP.todolist.load();
-        await waitUntil(() => typeof window.$ === 'undefined' || window.$.active === 0, 8000, 200);
-        await sleep(450);
+      const todolist = window.theSSO && window.theSSO.MP && window.theSSO.MP.todolist;
+      if (!todolist || typeof todolist.load !== 'function') {
+        return { confirmed: false, reason: '無法讀取待辦清單（清單模組未就緒），請至公文匣人工核對' };
       }
+      todolist.load();
+      const settled = await waitUntil(() => typeof window.$ === 'undefined' || window.$.active === 0, 8000, 200);
+      if (!settled) {
+        return { confirmed: false, reason: '待辦清單重整逾時，請至公文匣人工核對' };
+      }
+      await sleep(450);
+
       const b = getBuilder();
-      const s = b && b.getDocByDocNo ? b.getDocByDocNo(docNo) : null;
-      if (!s) return { confirmed: true, reason: '已離開待辦清單' };
+      if (!b || typeof b.getDocByDocNo !== 'function') {
+        return { confirmed: false, reason: '無法讀取待辦清單資料，請至公文匣人工核對' };
+      }
+      let folderCount = 0;
+      try {
+        const fl = typeof b.getFolderInfoList === 'function' ? b.getFolderInfoList() : null;
+        folderCount = Array.isArray(fl) ? fl.length : 0;
+      } catch (e) { /* ignore */ }
+      const rowCount = window.$ ? window.$('.sData #todolist_tb tbody tr, #todolist_tb tbody tr').length : 0;
+      if (folderCount === 0 && rowCount === 0) {
+        return { confirmed: false, reason: '無法讀取待辦清單內容，請至公文匣人工核對' };
+      }
+
+      const s = b.getDocByDocNo(docNo);
+      if (!s) {
+        return { confirmed: false, reason: '待辦清單查無此文號（未取得歸檔確認狀態），請至公文匣核對' };
+      }
       if (s.folder === '已辦畢' || /已歸檔|歸檔/.test(s.subfolder || '') || /檔案室/.test(s.currLocate || '')) {
         return { confirmed: true, reason: `已變更為 ${s.folder || ''}/${s.subfolder || ''}` };
       }
