@@ -539,17 +539,7 @@
           showToast(`💜 正在帶入會辦／核稿意見至 ${docMeta.docNo}…`, 'info', 0);
           try {
             await callMain('FILL_REVIEW', { docNo: docMeta.docNo, comment: t.text });
-            if (res && res.actionMissing) {
-        const avail = (res.availableActions || []).join('、') || '無';
-        showToast(
-          `⚠️ 文號 ${res.docNo || docNo} 目前選單無「${res.wantedAction}」選項（可用：${avail}），已停下並未變更處理方式，請人工確認！`,
-          'err',
-          7500
-        );
-        return;
-      }
-
-      await bumpStat('sign');
+            await bumpStat('sign');
             showToast(`✅ 已填入意見「${t.label}」，請核對後親自按下「傳送」！`, 'ok', 5000);
           } catch (e) {
             showToast(`❌ 帶入失敗：${e.message}`, 'err', 5000);
