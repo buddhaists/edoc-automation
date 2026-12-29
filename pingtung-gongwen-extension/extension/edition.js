@@ -52,6 +52,7 @@
     edocUrl: 'https://ode2022.pthg.gov.tw/ms/SSO.html',
     edocHost: 'ode2022.pthg.gov.tw',
     schoolDomainSuffix: '.ptc.edu.tw',
+    installUrl: 'https://github.com/buddhaists/edoc-automation/blob/main/pingtung-gongwen-extension/README-PINGTUNG.md',
     convertHost: 'tw.edu.ptc.gw_convert', // Word／Excel 轉 PDF 本機元件名稱（選用）
     defaultCreateUrl: '', // 通用公版不預設特定學校，由各校貼上自家 NSS 處室公告頁或首頁
     openOptionsOnInstall: true, // 第一次安裝自動打開「我的設定」與導覽教學

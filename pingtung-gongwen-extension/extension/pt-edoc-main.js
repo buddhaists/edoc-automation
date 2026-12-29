@@ -439,29 +439,50 @@
     return { applied: true, cls, keep, log };
   }
 
-  // 5. 選擇傳送動作（#chooseA）與呈核對象（絕不自動選「退回」）
-  function selectActionAndTarget(desiredAction, approverName) {
+  // 追蹤使用者是否真的對指定文號點擊過「傳送（#btnSubmit）」，避免按「關閉」取消也被誤算為送出完成
+  let lastSubmitClick = { docNo: '', ts: 0 };
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest && ev.target.closest('#btnSubmit');
+    if (!btn) return;
+    const st = getAolStatus();
+    if (st && st.docNo) {
+      lastSubmitClick = { docNo: st.docNo, ts: Date.now() };
+    }
+  }, true);
+
+  // 5. 選擇傳送動作（#chooseA）與呈核對象（絕不自動選「退回」，且嚴格動作絕不降級改選）
+  function selectActionAndTarget(desiredAction, approverName, strictAction = false) {
     const $ = window.$;
-    if (!$ || $('#chooseA').length === 0) return { chosen: '' };
+    if (!$ || $('#chooseA').length === 0) {
+      return desiredAction ? { chosen: '', actionMissing: true, wanted: String(desiredAction).trim(), available: [] } : { chosen: '' };
+    }
 
     const act = String(desiredAction || '').trim();
     if (/退回/.test(act)) return { chosen: '', blocked: '安全規則禁止自動選擇退回' };
 
-    const preferred = act
-      ? [act, '送請簽核', '送一層核決', '歸檔', '辦畢']
-      : ['送請簽核', '歸檔', '辦畢'];
+    const available = $('#chooseA option').map(function () { return $(this).text().trim(); }).get().filter(Boolean);
+    const mustBeExact = strictAction || act === '歸檔';
+
+    const preferred = mustBeExact
+      ? [act]
+      : (act ? [act, '送請簽核', '送一層核決', '歸檔', '辦畢'] : ['送請簽核', '歸檔', '辦畢']);
 
     let chosen = '';
     for (const candidate of preferred) {
       if (!candidate || /退回/.test(candidate)) continue;
-      const $opt = $(`#chooseA option`).filter(function () {
-        return $(this).text().trim() === candidate || $(this).text().trim().includes(candidate);
+      const $opt = $('#chooseA option').filter(function () {
+        const t = $(this).text().trim();
+        return mustBeExact ? (t === candidate || t.includes(candidate)) : (t === candidate || t.includes(candidate));
       });
       if ($opt.length > 0) {
         $('#chooseA').val($opt.first().val()).trigger('change');
         chosen = $opt.first().text().trim();
         break;
       }
+    }
+
+    if (!chosen && mustBeExact) {
+      return { chosen: '', actionMissing: true, wanted: act, available };
     }
 
     if (approverName) {
@@ -558,8 +579,23 @@
     const clsRes = applyClassification(payload.clsNo, payload.keepYear);
     await sleep(250);
 
-    // 選擇傳送動作（送請簽核 / 送一層核決 / 歸檔）
-    const actRes = selectActionAndTarget(payload.action, payload.approverName);
+    // 重置此文號的傳送點擊紀錄，避免沿用先前舊紀錄
+    const activeDocNo = docObj.docNo || docNo;
+    if (lastSubmitClick.docNo === activeDocNo) lastSubmitClick = { docNo: '', ts: 0 };
+
+    // 選擇傳送動作（送請簽核 / 送一層核決 / 歸檔；「歸檔」或明確 strictAction 找不到時絕不降級）
+    const strictAction = !!(payload.strictAction || payload.action === '歸檔');
+    const actRes = selectActionAndTarget(payload.action, payload.approverName, strictAction);
+    if (actRes.actionMissing) {
+      return {
+        done: false,
+        actionMissing: true,
+        wantedAction: actRes.wanted,
+        availableActions: actRes.available || [],
+        docNo: activeDocNo,
+        clsRes,
+      };
+    }
     await sleep(200);
 
     // 高亮「傳送」按鈕方便使用者核對後親自按送出與輸入自然人憑證 PIN
@@ -607,9 +643,38 @@
     return { done: true, docNo, commentText, actionChosen: actRes.chosen };
   }
 
-  // 8. 檢查公文是否已送出關閉（供批次歸檔核對安全等待使用）
-  function cmdCheckFolioState() {
-    return getAolStatus();
+  // 8. 檢查公文是否已送出關閉（供批次歸檔核對安全等待使用，含是否真有按過傳送）
+  function cmdCheckFolioState(payload) {
+    const st = getAolStatus();
+    const targetDocNo = String((payload && payload.docNo) || '').trim();
+    st.submitClickedForDoc = !!(
+      targetDocNo &&
+      lastSubmitClick.docNo === targetDocNo &&
+      Date.now() - lastSubmitClick.ts < 5 * 60 * 1000
+    );
+    return st;
+  }
+
+  // 9. 重整待辦清單並驗證該公文是否已真正離匣／變更為已辦畢歸檔
+  async function cmdVerifyDocArchived(payload) {
+    const docNo = String((payload && payload.docNo) || '').trim();
+    if (!docNo) return { confirmed: false, reason: '缺少文號' };
+    try {
+      if (window.theSSO && window.theSSO.MP && window.theSSO.MP.todolist && typeof window.theSSO.MP.todolist.load === 'function') {
+        window.theSSO.MP.todolist.load();
+        await waitUntil(() => typeof window.$ === 'undefined' || window.$.active === 0, 8000, 200);
+        await sleep(450);
+      }
+      const b = getBuilder();
+      const s = b && b.getDocByDocNo ? b.getDocByDocNo(docNo) : null;
+      if (!s) return { confirmed: true, reason: '已離開待辦清單' };
+      if (s.folder === '已辦畢' || /已歸檔|歸檔/.test(s.subfolder || '') || /檔案室/.test(s.currLocate || '')) {
+        return { confirmed: true, reason: `已變更為 ${s.folder || ''}/${s.subfolder || ''}` };
+      }
+      return { confirmed: false, reason: `目前仍在 ${s.folder || '待處理'}/${s.subfolder || ''}` };
+    } catch (e) {
+      return { confirmed: false, reason: String(e && e.message || e) };
+    }
   }
 
   function cmdReloadTodolist() {
@@ -632,7 +697,8 @@
       else if (cmd === 'FETCH_DOC_FILES') data = await cmdFetchDocFiles(payload);
       else if (cmd === 'OPEN_AND_SIGN') data = await cmdOpenAndSign(payload);
       else if (cmd === 'FILL_REVIEW') data = await cmdFillReview(payload);
-      else if (cmd === 'CHECK_FOLIO_STATE') data = cmdCheckFolioState();
+      else if (cmd === 'CHECK_FOLIO_STATE') data = cmdCheckFolioState(payload);
+      else if (cmd === 'VERIFY_DOC_ARCHIVED') data = await cmdVerifyDocArchived(payload);
       else if (cmd === 'RELOAD_TODOLIST') data = cmdReloadTodolist();
       else throw new Error(`未知指令: ${cmd}`);
       window.postMessage({ __tag: RES_TAG, id, ok: true, data }, '*');

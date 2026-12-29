@@ -482,6 +482,16 @@
         return runSignFlow(docNo, opinionText, clsNo, keepYear, action, true);
       }
 
+      if (res && res.actionMissing) {
+        const avail = (res.availableActions || []).join('、') || '無';
+        showToast(
+          `⚠️ 文號 ${res.docNo || docNo} 目前選單無「${res.wantedAction}」選項（可用：${avail}），已停下並未變更處理方式，請人工確認！`,
+          'err',
+          7500
+        );
+        return;
+      }
+
       await bumpStat('sign');
       showToast(
         `✅ 已填妥文稿擬辦、分類號 ${clsNo}（${keepYear === '永久' ? '永久' : keepYear + '年'}）與動作「${res.actionChosen || action}」！請核對無誤後親自點「傳送」並輸入自然人憑證 PIN 碼。`,
@@ -529,7 +539,17 @@
           showToast(`💜 正在帶入會辦／核稿意見至 ${docMeta.docNo}…`, 'info', 0);
           try {
             await callMain('FILL_REVIEW', { docNo: docMeta.docNo, comment: t.text });
-            await bumpStat('sign');
+            if (res && res.actionMissing) {
+        const avail = (res.availableActions || []).join('、') || '無';
+        showToast(
+          `⚠️ 文號 ${res.docNo || docNo} 目前選單無「${res.wantedAction}」選項（可用：${avail}），已停下並未變更處理方式，請人工確認！`,
+          'err',
+          7500
+        );
+        return;
+      }
+
+      await bumpStat('sign');
             showToast(`✅ 已填入意見「${t.label}」，請核對後親自按下「傳送」！`, 'ok', 5000);
           } catch (e) {
             showToast(`❌ 帶入失敗：${e.message}`, 'err', 5000);
@@ -559,8 +579,17 @@
         clsNo,
         keepYear,
         action: '歸檔',
+        strictAction: true,
       });
-      await bumpStat('archive');
+      if (res && res.actionMissing) {
+        const avail = (res.availableActions || []).join('、') || '無';
+        showToast(
+          `⚠️ 文號 ${docMeta.docNo} 目前選單沒有「歸檔」選項（可能尚未決行；目前可用：${avail}），已安全停下且不會改選送請簽核！`,
+          'err',
+          7500
+        );
+        return;
+      }
       showToast(
         `✅ 已切至「${res.actionChosen || '歸檔'}」（分類號 ${clsNo}），請核對畫面後親自點「傳送」完成歸檔！`,
         'ok',
@@ -845,6 +874,7 @@
       back.style.display = 'none'; // 暫時隱藏核對窗讓使用者操作原公文編輯器
 
       let doneCnt = 0;
+      const skippedList = [];
       const pendingConfirm = [];
 
       for (let i = 0; i < picked.length; i++) {
@@ -852,49 +882,78 @@
         const d = picked[i];
         const clsNo = guessDefaultClass(d.subject);
         const keepYear = getKeepYear(clsNo);
-        showToast(`🗄 批次歸檔 (${i + 1}/${picked.length})：開啟 ${d.docNo} 並切至「歸檔」…請親自確認並點傳送簽章`, 'info', 0);
+        showToast(`🗄 批次歸檔 (${i + 1}/${picked.length})：開啟 ${d.docNo} 並檢查「歸檔」選項…`, 'info', 0);
 
+        let openRes = null;
         try {
-          await callMain('OPEN_AND_SIGN', {
+          openRes = await callMain('OPEN_AND_SIGN', {
             docNo: d.docNo,
             needDraft: false,
             clsNo,
             keepYear,
             action: '歸檔',
+            strictAction: true,
           });
         } catch (err) {
           pendingConfirm.push(`${d.docNo}（開啟失敗：${err.message}）`);
           continue;
         }
 
+        // 若選單沒有「歸檔」選項，絕不改選送請簽核，立刻停下提醒使用者
+        if (openRes && openRes.actionMissing) {
+          const avail = (openRes.availableActions || []).join('、') || '無';
+          skippedList.push(`${d.docNo}（無「歸檔」選項，可用：${avail}）`);
+          showToast(`⚠️ 文號 ${d.docNo} 無「歸檔」選項（可能尚未決行），已停下提醒！`, 'err', 7000);
+          break;
+        }
+
+        showToast(`🗄 批次歸檔 (${i + 1}/${picked.length})：已切至「歸檔」，請親自核對並點「傳送」完成憑證簽章（若按關閉將視為略過）`, 'info', 0);
+
         // 等待使用者親自點傳送＋完成憑證簽章並關閉編輯視窗（最多等 3 分鐘）
         let closedCleanly = false;
+        let submitClicked = false;
         const deadline = Date.now() + 180000;
         while (Date.now() < deadline && !aborted) {
           await new Promise((r) => setTimeout(r, 800));
           try {
-            const st = await callMain('CHECK_FOLIO_STATE', {}, 5000);
+            const st = await callMain('CHECK_FOLIO_STATE', { docNo: d.docNo }, 5000);
+            if (st.submitClickedForDoc) submitClicked = true;
             if (!st.aolVisible && !st.pinOpen) {
               closedCleanly = true;
               break;
             }
           } catch (e) { /* ignore */ }
         }
-        if (closedCleanly) {
+        if (!closedCleanly) {
+          pendingConfirm.push(`${d.docNo}（尚未關閉或等待逾時）`);
+          break;
+        }
+        if (!submitClicked) {
+          // 視窗被手動關閉但從未點過「傳送」：絕不計為歸檔完成
+          skippedList.push(`${d.docNo}（已關閉未送出）`);
+          showToast(`ℹ️ 文號 ${d.docNo} 未按傳送即關閉，已略過不計入完成。`, 'info', 4000);
+          continue;
+        }
+
+        // 有按下傳送且視窗已關閉：重整清單雙重核對是否已真正離匣／歸檔
+        const verify = await callMain('VERIFY_DOC_ARCHIVED', { docNo: d.docNo }, 12000).catch(() => ({ confirmed: false, reason: '核對逾時' }));
+        if (verify && verify.confirmed) {
           doneCnt++;
           await bumpStat('archive');
         } else {
-          pendingConfirm.push(`${d.docNo}（尚未完成或逾時）`);
-          break;
+          pendingConfirm.push(`${d.docNo}（已按傳送但待確認：${(verify && verify.reason) || '請至公文匣核對'}）`);
         }
       }
 
       try { await callMain('RELOAD_TODOLIST'); } catch (e) { /* ignore */ }
       back.style.display = 'flex';
-      statusEl.textContent = pendingConfirm.length
-        ? `完成 ${doneCnt} 件；待確認：${pendingConfirm.join('、')}`
-        : `✅ 本次批次歸檔已全數完成（共 ${doneCnt} 件）！`;
-      showToast(statusEl.textContent, pendingConfirm.length ? 'info' : 'ok', 6000);
+      const parts = [`完成 ${doneCnt} 件`];
+      if (skippedList.length) parts.push(`略過／停下：${skippedList.join('、')}`);
+      if (pendingConfirm.length) parts.push(`待確認：${pendingConfirm.join('、')}`);
+      statusEl.textContent = (skippedList.length || pendingConfirm.length)
+        ? parts.join('；')
+        : `✅ 本次批次歸檔已全數核對完成（共 ${doneCnt} 件）！`;
+      showToast(statusEl.textContent, (skippedList.length || pendingConfirm.length) ? 'info' : 'ok', 6500);
     };
   }
 

@@ -953,18 +953,17 @@
   async function copyShareGuide() {
     const v = clean();
     const ver = (() => { try { return hasChrome ? 'v' + chrome.runtime.getManifest().version : ''; } catch (e) { return ''; } })();
+    const installUrl = ED.installUrl || 'https://github.com/buddhaists/edoc-automation/blob/main/pingtung-gongwen-extension/README-PINGTUNG.md';
     const text = [
-      '公文自動填入小幫手安裝與設定步驟：',
+      '公文自動填入小幫手（屏東縣公文系統專用版）安裝與設定步驟：',
       '⚡ 讓屏東縣電子公文系統一鍵簡易簽辦、自動帶分類號、歸檔核對、免下載送 NSS 校網無障礙公告！',
       '',
-      '1️⃣ 點這裡安裝擴充功能' + (ver ? `（目前 ${ver}）` : ''),
-      'https://chromewebstore.google.com/detail/mgngigfchifffeiajgekeeadcoglcfbe',
-      '2️⃣ 點 Chrome 右上角「🧩 拼圖」圖示，把本外掛釘選到工具列',
-      '3️⃣ 點進外掛「⚙ 我的設定」→ 按「⬆ 匯入設定檔」選剛剛傳給您的 .json 檔，確認處室／職稱沒問題後按「💾 儲存並套用」就完成了！',
-      '🎬 第一集・5 步驟完整教學：https://youtu.be/HjLUcOu5ylQ',
-      '🎬 第二集・六個省時新功能：https://youtu.be/OOhAHfDaQBc',
+      '1️⃣ 前往屏東版專案下載並依說明於 Chrome（chrome://extensions → 開發人員模式 → 載入未封裝項目 → 選 extension 資料夾）安裝' + (ver ? `（目前 ${ver}）` : ''),
+      installUrl,
+      '2️⃣ 點 Chrome 右上角「🧩 拼圖」圖示，把「屏東公文小幫手」釘選到工具列',
+      '3️⃣ 點進外掛「⚙ 我的設定」→ 按「⬆ 匯入設定檔」選剛剛傳給您的 .json 檔，確認處室／職稱與分類號後按「💾 儲存並套用」就完成了！',
       '',
-      v.createUrl ? `（已預先幫大家填好校網：${shortSchoolUrl(v.createUrl)}）` : '（提醒：檔號與案次號請依自己負責的業務確認，遇到 306 未立案可直接在公文系統「檔號設定」點選後按「存進我的設定」）',
+      v.createUrl ? `（已預先幫大家填好校網：${shortSchoolUrl(v.createUrl)}）` : '（提醒：屏東各校多使用 NSS 校網，請在「貴校校網網址」貼上貴處室公告頁的整串網址，即可使用一鍵送校網無障礙公告）',
       '使用上有卡關隨時跟我說～',
     ].join('\n');
     try {
@@ -1590,10 +1589,10 @@
   if ($('#copy-share')) $('#copy-share').addEventListener('click', copyShareGuide);
   if ($('#copy-store-url')) {
     $('#copy-store-url').addEventListener('click', async () => {
-      const storeUrl = 'https://chromewebstore.google.com/detail/mgngigfchifffeiajgekeeadcoglcfbe';
+      const storeUrl = ED.installUrl || 'https://github.com/buddhaists/edoc-automation/blob/main/pingtung-gongwen-extension/README-PINGTUNG.md';
       try {
         await navigator.clipboard.writeText(storeUrl);
-        setMsg('✓ 已複製 Chrome 商店安裝網址，可以直接推薦給同事！', 'ok');
+        setMsg('✓ 已複製屏東版安裝說明網址，可以直接推薦給同事（避免誤裝到桃園版）！', 'ok');
       } catch (e) {
         setMsg('複製失敗，網址為：' + storeUrl, 'err');
       }
